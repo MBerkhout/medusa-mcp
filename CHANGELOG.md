@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `sales_report` discount codes include revenue, net revenue after refunds, items sold and a product breakdown (title, product id, product type, quantity, revenue, discount). The day/week/month series is also split per code. Optional `code` limits the breakdown to one code.
+- `list_orders` can filter by `discount_code`.
+- `get_order` includes shipping discount codes as well as line-item codes.
+
+### Changed
+
+- An order with two discount codes counts in full for each code; `discount` stays the amount of that code. Summing revenue across codes can exceed store revenue.
+- `list_promotions` no longer returns `used`. Medusa only increments that counter when a usage limit is set; count orders per code with `sales_report`.
+
 ## [0.4.0] – 2026-10-05
 
 ### Added

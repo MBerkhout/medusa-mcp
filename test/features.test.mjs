@@ -50,7 +50,7 @@ test("results drop null fields", async () => {
   const r = await call("get_order", { order: "1001" });
   assert.equal(r.isError, false);
   assert.ok(!r.text.includes("null"), "no null values in the output");
-  assert.deepEqual(r.data.discount_codes, { JARO10: 40 });
+  assert.deepEqual(r.data.discount_codes, { JARO10: 40, EXTRA5: 10, FREESHIP: 99 });
 });
 
 test("GET requests are retried after a 503", async () => {
@@ -74,10 +74,76 @@ test("sales_report compares periods, subtracts refunds and breaks down codes and
   // previous period = 2026-08-02 … 2026-08-31 → order_4 (1000 CZK)
   assert.deepEqual(r.data.comparison, { from: "2026-08-02", to: "2026-08-31", label: "previous period", orders_considered: 1 });
   assert.deepEqual(r.data.change.CZK.revenue, { previous: 1000, change: 210, change_pct: 21 });
-  assert.deepEqual(r.data.discount_codes, [{ code: "JARO10", orders: 1, discount: { CZK: 40 } }]);
+  assert.deepEqual(
+    r.data.discount_codes.map((c) => c.code),
+    ["JARO10", "EXTRA5", "FREESHIP"],
+  );
+  const jaro = r.data.discount_codes.find((c) => c.code === "JARO10");
+  assert.equal(jaro.orders, 1);
+  assert.deepEqual(jaro.discount, { CZK: 40 });
+  assert.deepEqual(jaro.revenue, { CZK: 1210 });
+  assert.deepEqual(jaro.refunded, { CZK: 200 });
+  assert.deepEqual(jaro.net_revenue, { CZK: 1010 });
+  assert.equal(jaro.items_sold, 3);
+  assert.deepEqual(jaro.products, [
+    { product_id: "prod_1", title: "Roundnet ball", product_type: "Lezing", quantity: 2, revenue: { CZK: 800 }, discount: { CZK: 40 } },
+    { product_id: "prod_2", title: "Net", product_type: "Studiedag", quantity: 1, revenue: { CZK: 410 }, discount: {} },
+  ]);
+  // Two codes on the same order: each code gets the full order revenue
+  for (const code of ["EXTRA5", "FREESHIP"]) {
+    const row = r.data.discount_codes.find((c) => c.code === code);
+    assert.equal(row.orders, 1);
+    assert.deepEqual(row.revenue, { CZK: 1210 });
+    assert.equal(row.items_sold, 3);
+  }
+  assert.deepEqual(r.data.discount_codes.find((c) => c.code === "EXTRA5").discount, { CZK: 10 });
+  assert.deepEqual(r.data.discount_codes.find((c) => c.code === "FREESHIP").discount, { CZK: 99 });
+  assert.match(r.data.note, /two discount codes counts in full for each code/);
   assert.deepEqual(r.data.countries, [{ country: "CZ", orders: 1, revenue: { CZK: 1210 } }]);
   assert.ok(r.raw.structuredContent?.totals, "structured content for the dashboard");
   assert.ok(progress.length >= 1, "progress notifications were sent");
+});
+
+test("sales_report splits the week series per discount code and can filter to one code", async () => {
+  const r = await call("sales_report", { from: "2026-09-01", to: "2026-09-30", group_by: "week", compare: "none" });
+  assert.equal(r.isError, false, r.text);
+  assert.equal(r.data.series.length, 1);
+  assert.equal(r.data.series[0].period, "2026-W37");
+  assert.equal(r.data.series[0].CZK.orders, 1);
+  assert.deepEqual(
+    r.data.series[0].discount_codes.map((c) => c.code).sort(),
+    ["EXTRA5", "FREESHIP", "JARO10"],
+  );
+  const week = r.data.series[0].discount_codes.find((c) => c.code === "JARO10");
+  assert.equal(week.orders, 1);
+  assert.deepEqual(week.revenue, { CZK: 1210 });
+  assert.deepEqual(week.net_revenue, { CZK: 1010 });
+  assert.equal(week.items_sold, 3);
+  assert.equal(week.products, undefined);
+
+  const one = await call("sales_report", { from: "2026-09-01", to: "2026-09-30", group_by: "week", compare: "none", code: "jaro10" });
+  assert.deepEqual(one.data.discount_codes.map((c) => c.code), ["JARO10"]);
+  assert.deepEqual(one.data.series[0].discount_codes.map((c) => c.code), ["JARO10"]);
+});
+
+test("list_orders filters by discount code, including a shipping code", async () => {
+  const hit = await call("list_orders", { discount_code: "JARO10" });
+  assert.equal(hit.isError, false, hit.text);
+  assert.equal(hit.data.count, 1);
+  assert.equal(hit.data.orders[0].display_id, 1001);
+  const ship = await call("list_orders", { discount_code: "freeship" });
+  assert.equal(ship.data.orders[0].id, "order_1");
+  const miss = await call("list_orders", { discount_code: "NOPE" });
+  assert.equal(miss.data.count, 0);
+  assert.deepEqual(miss.data.orders, []);
+});
+
+test("list_promotions omits the unreliable used counter", async () => {
+  const r = await call("list_promotions", { code: "JARO10" });
+  assert.equal(r.isError, false, r.text);
+  assert.equal(r.data.promotions[0].code, "JARO10");
+  assert.equal(r.data.promotions[0].used, undefined);
+  assert.ok(!("used" in r.data.promotions[0]));
 });
 
 test("sales_report previous_year shifts the dates by a year", async () => {

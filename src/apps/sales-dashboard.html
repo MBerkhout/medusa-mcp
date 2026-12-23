@@ -312,7 +312,7 @@ function render() {
     html += kpis(d, cur) + chart(d, cur);
     html += `<div class="grid2">${[
       list(t.top, d.top_products, cur, { name: (r) => r.title, weight: (r) => r.quantity, a: (r) => `${num(r.quantity)} ${t.pcs(r.quantity)}`, b: (r, c) => (r.revenue?.[c] !== undefined ? money(r.revenue[c], c) : "") }),
-      list(t.codes, d.discount_codes, cur, { name: (r) => r.code, weight: (r) => r.orders, a: (r) => `${num(r.orders)}×`, b: (r, c) => (r.discount?.[c] !== undefined ? `−${money(r.discount[c], c)}` : "") }),
+      list(t.codes, d.discount_codes, cur, { name: (r) => r.code, weight: (r) => r.orders, a: (r) => `${num(r.orders)}×`, b: (r, c) => (r.revenue?.[c] !== undefined ? money(r.revenue[c], c) : "") }),
       list(t.countries, d.countries, cur, { name: (r) => countryName(r.country), weight: (r) => r.orders, a: (r) => `${num(r.orders)}×`, b: (r, c) => (r.revenue?.[c] !== undefined ? money(r.revenue[c], c) : "") }),
     ].join("")}</div>`;
   }

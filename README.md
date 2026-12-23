@@ -24,14 +24,14 @@ It is listed in the [MCP Registry](https://registry.modelcontextprotocol.io) as 
 | Tool | What it does |
 |---|---|
 | `get_store_info` | regions and currencies, sales channels, stock locations, shipping options and profiles, return and refund reasons |
-| `list_orders` / `get_order` | orders by full-text, date range, customer or status; full detail by ID or order number (`1042`) with payments, refunds, discount codes and returns |
+| `list_orders` / `get_order` | orders by full-text, date range, customer, status or discount code; full detail by ID or order number (`1042`) with payments, refunds, discount codes (amount per code) and returns |
 | `list_customers` / `get_customer` | customers (also by group or e-mail), order history, total spent |
 | `list_customer_groups` | customer groups |
 | `list_products` / `get_product` | products by status, collection, category or tag; variants, options, prices, images, inventory items (by ID or handle) |
 | `list_catalog` | categories (tree), collections, tags, product types |
 | `list_inventory` | stock per location, `low_stock_threshold` to find what's running out |
-| `list_promotions` / `list_price_lists` | discount codes with conditions, usage and validity; sale and customer-group price lists |
-| `sales_report` | revenue, net revenue after refunds, AOV, units, customers – **compared with the previous period or last year**, day/week/month series, top products and variants, countries, discount codes, sales channels · *interactive dashboard* |
+| `list_promotions` / `list_price_lists` | discount codes with conditions, usage limit and validity; sale and customer-group price lists. Actual code usage is counted from orders in `sales_report` |
+| `sales_report` | revenue, net revenue after refunds, AOV, units, customers – **compared with the previous period or last year**, day/week/month series (also per discount code), top products and variants, countries, discount codes with revenue, net revenue, items sold and products, sales channels · *interactive dashboard* |
 | `customer_report` | new vs returning customers, repeat purchase rate, top customers, lapsed customers worth winning back |
 | `inventory_forecast` | sales velocity vs stock: days of cover, out-of-stock / reorder-now / reorder-soon, suggested order quantities, slow movers · *interactive restock planner* |
 

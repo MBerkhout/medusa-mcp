@@ -112,8 +112,105 @@ function totalsByCurrency(orders: any[]) {
 const SALES_FIELDS =
   "id,display_id,status,payment_status,currency_code,total,subtotal,item_total,shipping_total,tax_total,discount_total," +
   "created_at,customer_id,email,sales_channel_id,shipping_address.country_code,payment_collections.refunded_amount," +
-  "items.product_id,items.product_title,items.title,items.variant_sku,items.variant_title,items.quantity,items.total," +
-  "items.adjustments.code,items.adjustments.amount";
+  "items.product_id,items.product_title,items.product_type,items.title,items.variant_sku,items.variant_title,items.quantity,items.total," +
+  "items.adjustments.code,items.adjustments.amount,shipping_methods.adjustments.code,shipping_methods.adjustments.amount";
+
+type CodeProduct = {
+  title: string;
+  product_type?: string;
+  quantity: number;
+  revenue: Record<string, number>;
+  discount: Record<string, number>;
+};
+type CodeStats = {
+  orders: number;
+  revenue: Record<string, number>;
+  refunded: Record<string, number>;
+  items_sold: number;
+  discount: Record<string, number>;
+  products: Record<string, CodeProduct>;
+};
+type SeriesCode = Omit<CodeStats, "products">;
+
+const newCodeStats = (): CodeStats => ({
+  orders: 0,
+  revenue: {},
+  refunded: {},
+  items_sold: 0,
+  discount: {},
+  products: {},
+});
+const newSeriesCode = (): SeriesCode => ({ orders: 0, revenue: {}, refunded: {}, items_sold: 0, discount: {} });
+
+const addMoney = (m: Record<string, number>, cur: string, v: number) => (m[cur] = round2((m[cur] ?? 0) + v));
+
+function netByCurrency(revenue: Record<string, number>, refunded: Record<string, number>) {
+  return Object.fromEntries(
+    [...new Set([...Object.keys(revenue), ...Object.keys(refunded)])].map((cur) => [
+      cur,
+      round2((revenue[cur] ?? 0) - (refunded[cur] ?? 0)),
+    ]),
+  );
+}
+
+/** Discount codes on an order, from line items and shipping methods. */
+function orderDiscountCodes(o: any) {
+  const codes = new Set<string>();
+  const discount = new Map<string, number>();
+  const lineDiscount = new Map<string, Map<string, number>>();
+  const take = (code: string | undefined, amount: number, itemKey?: string) => {
+    if (!code) return;
+    codes.add(code);
+    discount.set(code, round2((discount.get(code) ?? 0) + amount));
+    if (!itemKey) return;
+    const lines = lineDiscount.get(code) ?? new Map<string, number>();
+    lines.set(itemKey, round2((lines.get(itemKey) ?? 0) + amount));
+    lineDiscount.set(code, lines);
+  };
+  for (const i of o.items ?? []) {
+    const key = i.product_id ?? i.variant_sku ?? i.title;
+    for (const adj of i.adjustments ?? []) take(adj.code, Number(adj.amount ?? 0), key);
+  }
+  for (const m of o.shipping_methods ?? [])
+    for (const adj of m.adjustments ?? []) take(adj.code, Number(adj.amount ?? 0));
+  return { codes, discount, lineDiscount };
+}
+
+function addCodeOrder(
+  stats: CodeStats | SeriesCode,
+  cur: string,
+  total: number,
+  refunded: number,
+  itemsSold: number,
+  discount: number,
+) {
+  stats.orders++;
+  stats.items_sold += itemsSold;
+  addMoney(stats.revenue, cur, total);
+  addMoney(stats.refunded, cur, refunded);
+  addMoney(stats.discount, cur, discount);
+}
+
+function shapeSeriesCode(code: string, v: SeriesCode) {
+  return {
+    code,
+    orders: v.orders,
+    revenue: v.revenue,
+    refunded: v.refunded,
+    net_revenue: netByCurrency(v.revenue, v.refunded),
+    items_sold: v.items_sold,
+    discount: v.discount,
+  };
+}
+
+function shapeCodeStats(code: string, v: CodeStats) {
+  return {
+    ...shapeSeriesCode(code, v),
+    products: Object.entries(v.products)
+      .sort(([, x], [, y]) => y.quantity - x.quantity)
+      .map(([product_id, p]) => ({ product_id, ...p })),
+  };
+}
 
 export function registerReportTools(ctx: ToolContext) {
   const { tool, medusa, progress } = ctx;
@@ -135,6 +232,7 @@ export function registerReportTools(ctx: ToolContext) {
       only_paid: boolean;
       include: ("countries" | "discount_codes" | "variants" | "channels")[];
       timezone: string;
+      code?: string;
     },
     extra: Extra,
   ) {
@@ -187,23 +285,31 @@ export function registerReportTools(ctx: ToolContext) {
         )
       : undefined;
 
-    const series: Record<string, Record<string, { orders: number; revenue: number }>> = {};
+    const series: Record<
+      string,
+      { currencies: Record<string, { orders: number; revenue: number }>; codes: Record<string, SeriesCode> }
+    > = {};
     const products: Record<string, { title: string; quantity: number; revenue: Record<string, number> }> = {};
     const variants: Record<string, { sku?: string; title: string; quantity: number; revenue: Record<string, number> }> = {};
     const countries: Record<string, { orders: number; revenue: Record<string, number> }> = {};
-    const codes: Record<string, { orders: number; discount: Record<string, number> }> = {};
+    const codes: Record<string, CodeStats> = {};
     const channels: Record<string, { orders: number; revenue: Record<string, number> }> = {};
     const payStatus: Record<string, number> = {};
-    const add = (m: Record<string, number>, cur: string, v: number) => (m[cur] = round2((m[cur] ?? 0) + v));
+    const add = addMoney;
+    const codeFilter = a.code?.trim().toLowerCase();
 
     for (const o of orders) {
       const cur = (o.currency_code ?? "?").toUpperCase();
       const total = Number(o.total ?? 0);
+      const refunded = (o.payment_collections ?? []).reduce((s: number, p: any) => s + Number(p.refunded_amount ?? 0), 0);
+      const itemsSold = (o.items ?? []).reduce((s: number, i: any) => s + Number(i.quantity ?? 0), 0);
       payStatus[o.payment_status] = (payStatus[o.payment_status] ?? 0) + 1;
+      let bucket: (typeof series)[string] | undefined;
       if (a.group_by !== "none") {
         const d = localDate(o.created_at, tz);
         const key = a.group_by === "day" ? d : a.group_by === "week" ? isoWeekKey(d) : d.slice(0, 7);
-        const s = ((series[key] ??= {})[cur] ??= { orders: 0, revenue: 0 });
+        bucket = series[key] ??= { currencies: {}, codes: {} };
+        const s = (bucket.currencies[cur] ??= { orders: 0, revenue: 0 });
         s.orders++;
         s.revenue = round2(s.revenue + total);
       }
@@ -214,7 +320,6 @@ export function registerReportTools(ctx: ToolContext) {
       const ch = (channels[o.sales_channel_id ?? "none"] ??= { orders: 0, revenue: {} });
       ch.orders++;
       add(ch.revenue, cur, total);
-      const orderCodes = new Set<string>();
       for (const i of o.items ?? []) {
         const k = i.product_id ?? i.variant_sku ?? i.title;
         const p = (products[k] ??= { title: i.product_title ?? i.title, quantity: 0, revenue: {} });
@@ -229,13 +334,32 @@ export function registerReportTools(ctx: ToolContext) {
         });
         v.quantity += Number(i.quantity ?? 0);
         add(v.revenue, cur, Number(i.total ?? 0));
-        for (const adj of i.adjustments ?? []) {
-          if (!adj.code) continue;
-          orderCodes.add(adj.code);
-          add((codes[adj.code] ??= { orders: 0, discount: {} }).discount, cur, Number(adj.amount ?? 0));
+      }
+      const applied = orderDiscountCodes(o);
+      for (const code of applied.codes) {
+        if (codeFilter && code.toLowerCase() !== codeFilter) continue;
+        const stats = (codes[code] ??= newCodeStats());
+        addCodeOrder(stats, cur, total, refunded, itemsSold, applied.discount.get(code) ?? 0);
+        if (bucket) addCodeOrder((bucket.codes[code] ??= newSeriesCode()), cur, total, refunded, itemsSold, applied.discount.get(code) ?? 0);
+        const seen = new Set<string>();
+        for (const i of o.items ?? []) {
+          const k = i.product_id ?? i.variant_sku ?? i.title;
+          const p = (stats.products[k] ??= {
+            title: i.product_title ?? i.title,
+            product_type: i.product_type ?? undefined,
+            quantity: 0,
+            revenue: {},
+            discount: {},
+          });
+          p.quantity += Number(i.quantity ?? 0);
+          add(p.revenue, cur, Number(i.total ?? 0));
+          if (!seen.has(k)) {
+            seen.add(k);
+            const lineDisc = applied.lineDiscount.get(code)?.get(k) ?? 0;
+            if (lineDisc) add(p.discount, cur, lineDisc);
+          }
         }
       }
-      for (const code of orderCodes) codes[code].orders++;
     }
 
     let channelNames: Record<string, string> = {};
@@ -262,7 +386,15 @@ export function registerReportTools(ctx: ToolContext) {
           ? undefined
           : Object.entries(series)
               .sort(([x], [y]) => x.localeCompare(y))
-              .map(([period, cur]) => ({ period, ...cur })),
+              .map(([period, bucket]) => ({
+                period,
+                ...bucket.currencies,
+                discount_codes: a.include.includes("discount_codes")
+                  ? Object.entries(bucket.codes)
+                      .sort(([, x], [, y]) => y.orders - x.orders)
+                      .map(([code, v]) => shapeSeriesCode(code, v))
+                  : undefined,
+              })),
       top_products: byQty(products).map(([id, p]) => ({ product_id: id, ...p })),
       top_variants: a.include.includes("variants") ? byQty(variants).map(([, v]) => v) : undefined,
       countries: a.include.includes("countries")
@@ -273,14 +405,16 @@ export function registerReportTools(ctx: ToolContext) {
       discount_codes: a.include.includes("discount_codes")
         ? Object.entries(codes)
             .sort(([, x], [, y]) => y.orders - x.orders)
-            .map(([code, v]) => ({ code, ...v }))
+            .map(([code, v]) => shapeCodeStats(code, v))
         : undefined,
       channels: a.include.includes("channels")
         ? Object.entries(channels).map(([id, v]) => ({ channel: channelNames[id] ?? id, ...v }))
         : undefined,
       note:
         "revenue = order totals incl. tax and shipping; net_revenue subtracts refunds. items_total = line items incl. tax. " +
-        "Canceled and draft orders are excluded.",
+        "Canceled and draft orders are excluded. " +
+        "An order with two discount codes counts in full for each code (orders, revenue, refunds, items and products); " +
+        "discount is only that code's amount. Summing revenue across codes can therefore exceed store revenue.",
     };
   }
 
@@ -290,8 +424,10 @@ export function registerReportTools(ctx: ToolContext) {
       title: "Sales report",
       description:
         "Sales for a period: orders, revenue and net revenue after refunds, average order value, units, unique customers, " +
-        "change against the previous period (or last year), a day/week/month series, top products, countries and discount codes. " +
-        "Amounts are per currency; canceled and draft orders are excluded. Clients that support MCP Apps show it as an interactive dashboard.",
+        "change against the previous period (or last year), a day/week/month series, top products, countries and discount codes " +
+        "(revenue, net revenue, items sold and products per code; the same series is also split per code). " +
+        "An order with two codes counts in full for each code. Amounts are per currency; canceled and draft orders are excluded. " +
+        "Clients that support MCP Apps show it as an interactive dashboard.",
       inputSchema: {
         from: z.string().describe("From date, e.g. 2026-09-01"),
         to: z.string().describe("To date (inclusive), e.g. 2026-09-30"),
@@ -304,6 +440,7 @@ export function registerReportTools(ctx: ToolContext) {
           .default(["countries", "discount_codes"])
           .describe("Extra breakdowns"),
         timezone: z.string().default(DEFAULT_TZ).describe("IANA timezone used for date boundaries and buckets"),
+        code: z.string().optional().describe("Only this discount code in discount_codes and in the series"),
       },
       annotations: RO,
       structured: true,
