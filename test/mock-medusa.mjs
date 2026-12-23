@@ -14,8 +14,9 @@ const state = {
       email: "jan@example.com", currency_code: "czk", total: 1210, item_total: 1111, subtotal: 1000, shipping_total: 99, tax_total: 210, discount_total: 0,
       created_at: "2026-09-10T08:00:00Z", customer_id: "cus_1", customer: { first_name: "Jan", last_name: "Novák" },
       shipping_address: { city: "Prague", country_code: "cz", province: null },
-      items: [{ id: "item_1", quantity: 2, title: "Ball", product_title: "Roundnet ball", product_id: "prod_1", variant_id: "variant_1", variant_sku: "BALL-1", total: 800, unit_price: 400, detail: { fulfilled_quantity: 0, shipped_quantity: 0 }, adjustments: [{ code: "JARO10", amount: 40 }] },
-              { id: "item_2", quantity: 1, title: "Net", product_title: "Net", product_id: "prod_2", variant_sku: "NET-1", total: 410, unit_price: 410, detail: { fulfilled_quantity: 0 } }],
+      items: [{ id: "item_1", quantity: 2, title: "Ball", product_title: "Roundnet ball", product_id: "prod_1", product_type: "Lezing", variant_id: "variant_1", variant_sku: "BALL-1", total: 800, unit_price: 400, detail: { fulfilled_quantity: 0, shipped_quantity: 0 }, adjustments: [{ code: "JARO10", amount: 40 }] },
+              { id: "item_2", quantity: 1, title: "Net", product_title: "Net", product_id: "prod_2", product_type: "Studiedag", variant_sku: "NET-1", total: 410, unit_price: 410, detail: { fulfilled_quantity: 0 }, adjustments: [{ code: "EXTRA5", amount: 10 }] }],
+      shipping_methods: [{ id: "sm_1", name: "Standard", amount: 99, adjustments: [{ code: "FREESHIP", amount: 99 }] }],
       fulfillments: [],
       payment_collections: [{ id: "paycol_1", status: "completed", amount: 1210, refunded_amount: 200, payments: [
         { id: "pay_1", amount: 1210, currency_code: "czk", provider_id: "pp_stripe", captures: [{ amount: 1210 }], refunds: [{ amount: 200 }] },
@@ -57,6 +58,7 @@ const state = {
   ],
   returns: [{ id: "ret_open", order_id: "order_3", status: "requested", items: [{ item_id: "i4", quantity: 1, received_quantity: 0 }] }],
   tags: [{ id: "ptag_sale", value: "sale" }],
+  promotions: [{ id: "promo_listed", code: "JARO10", status: "active", is_automatic: false, type: "standard", used: 0, limit: null, application_method: { type: "percentage", value: 10, target_type: "order" } }],
   products: [],
   flaky: 0,
   priceListPrices: [{ id: "plp_1", price_set: { id: "pset_1", variant: { id: "variant_1" } }, currency_code: "czk", amount: 300 }],
@@ -203,7 +205,13 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, { promotion: { ...state.promotion, campaign: state.promotion.campaign && { id: "procamp_1", ...state.promotion.campaign } } });
   }
   if (p === "/admin/promotions" && u.searchParams.get("campaign_id")) return send(res, 200, { promotions: [], count: 0 });
-  if (p === "/admin/promotions") return send(res, 200, { promotions: state.promotion && !state.promotionDeleted ? [{ ...state.promotion, campaign: { id: "procamp_1", ...state.promotion.campaign } }] : [], count: 1 });
+  if (p === "/admin/promotions") {
+    const created = state.promotion && !state.promotionDeleted ? [{ ...state.promotion, campaign: { id: "procamp_1", ...state.promotion.campaign } }] : [];
+    const listed = [...state.promotions, ...created];
+    const code = u.searchParams.get("code");
+    const promotions = code ? listed.filter((x) => x.code === code) : listed;
+    return send(res, 200, { promotions, count: promotions.length });
+  }
   if (p === "/admin/campaigns/procamp_1" && req.method === "DELETE") { state.campaignDeleted = true; return send(res, 200, { deleted: true }); }
   if (p === "/admin/price-lists/pl_1") return send(res, 200, { price_list: { id: "pl_1", title: "B2B", type: "override", status: "active", rules: {} } });
   if (p === "/admin/price-lists/pl_1/prices") return send(res, 200, { prices: state.priceListPrices, count: state.priceListPrices.length });

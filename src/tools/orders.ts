@@ -53,7 +53,7 @@ export async function loadOrderDetail(ctx: ToolContext, ref: string) {
     medusa.get(`/admin/orders/${id}`, {
       fields:
         "+summary,+email,+currency_code,+metadata,*items,*items.detail,*items.adjustments,*shipping_address,*billing_address," +
-        "*customer,*shipping_methods,*fulfillments,*fulfillments.items,*fulfillments.labels,*payment_collections," +
+        "*customer,*shipping_methods,*shipping_methods.adjustments,*fulfillments,*fulfillments.items,*fulfillments.labels,*payment_collections," +
         "*payment_collections.payments,*payment_collections.payments.captures,*payment_collections.payments.refunds",
     }),
     medusa
@@ -63,9 +63,11 @@ export async function loadOrderDetail(ctx: ToolContext, ref: string) {
   ]);
   const o = res.order;
   const discounts: Record<string, number> = {};
-  for (const i of o.items ?? [])
-    for (const adj of i.adjustments ?? [])
-      if (adj.code) discounts[adj.code] = round2((discounts[adj.code] ?? 0) + Number(adj.amount ?? 0));
+  const addDiscount = (adj: any) => {
+    if (adj.code) discounts[adj.code] = round2((discounts[adj.code] ?? 0) + Number(adj.amount ?? 0));
+  };
+  for (const i of o.items ?? []) for (const adj of i.adjustments ?? []) addDiscount(adj);
+  for (const m of o.shipping_methods ?? []) for (const adj of m.adjustments ?? []) addDiscount(adj);
   const addr = (a: any) =>
     a && {
       name: [a.first_name, a.last_name].filter(Boolean).join(" ") || undefined,
@@ -185,7 +187,7 @@ export function registerOrderTools(ctx: ToolContext) {
     {
       title: "List orders",
       description:
-        "Lists orders, newest first. Filters: full-text, date range (YYYY-MM-DD in the reporting timezone), customer, order/payment/fulfillment status.",
+        "Lists orders, newest first. Filters: full-text, date range (YYYY-MM-DD in the reporting timezone), customer, order/payment/fulfillment status, discount code.",
       inputSchema: {
         q: z.string().optional().describe("Full-text search – order number, email, name…"),
         created_from: z.string().optional().describe("From date, e.g. 2026-09-01"),
@@ -200,27 +202,41 @@ export function registerOrderTools(ctx: ToolContext) {
           .array(z.enum(FULFILLMENT_STATUSES))
           .optional()
           .describe("E.g. ['not_fulfilled'] = waiting to be fulfilled"),
+        discount_code: z.string().optional().describe("Only orders that used this discount code"),
         limit: limitSchema,
         offset: offsetSchema,
       },
       annotations: RO,
     },
     async (a) => {
+      const code = a.discount_code?.trim();
       const query: Record<string, any> = {
-        fields: ORDER_LIST_FIELDS,
+        fields: code
+          ? ORDER_LIST_FIELDS + ",items.adjustments.code,shipping_methods.adjustments.code"
+          : ORDER_LIST_FIELDS,
         order: "-created_at",
         q: a.q,
         customer_id: a.customer_id,
         status: a.status,
         created_at: dateFilter(a.created_from, a.created_to),
       };
-      // payment/fulfillment status are not API filters -> filter client-side
-      if (a.payment_status?.length || a.fulfillment_status?.length) {
+      // payment/fulfillment status and discount codes are not API filters -> filter client-side
+      if (a.payment_status?.length || a.fulfillment_status?.length || code) {
         const all = await medusa.listAll("/admin/orders", "orders", query, 3000);
+        const wanted = code?.toLowerCase();
+        const hasCode = (o: any) => {
+          if (!wanted) return true;
+          const codes = [
+            ...(o.items ?? []).flatMap((i: any) => i.adjustments ?? []),
+            ...(o.shipping_methods ?? []).flatMap((m: any) => m.adjustments ?? []),
+          ];
+          return codes.some((adj: any) => adj.code?.toLowerCase() === wanted);
+        };
         const filtered = all.items.filter(
           (o: any) =>
             (!a.payment_status?.length || a.payment_status.includes(o.payment_status)) &&
-            (!a.fulfillment_status?.length || a.fulfillment_status.includes(o.fulfillment_status)),
+            (!a.fulfillment_status?.length || a.fulfillment_status.includes(o.fulfillment_status)) &&
+            hasCode(o),
         );
         return {
           count: filtered.length,
@@ -240,8 +256,8 @@ export function registerOrderTools(ctx: ToolContext) {
     {
       title: "Get order",
       description:
-        "Full order detail – line items, addresses, payments (with captures and refunds), fulfillments, tracking numbers and returns. " +
-        "Accepts an order ID (order_…) or the order number.",
+        "Full order detail – line items, addresses, payments (with captures and refunds), fulfillments, tracking numbers, returns, " +
+        "and applied discount codes with the amount per code. Accepts an order ID (order_…) or the order number.",
       inputSchema: { order: z.string().describe("Order ID (order_…) or order number, e.g. 1042") },
       annotations: RO,
     },

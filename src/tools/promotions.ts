@@ -46,7 +46,6 @@ function shapePromotion(p: any) {
     allocation: am.allocation,
     max_quantity: am.max_quantity ?? undefined,
     usage_limit: p.limit ?? undefined,
-    used: p.used ?? undefined,
     starts_at: p.campaign?.starts_at ?? undefined,
     ends_at: p.campaign?.ends_at ?? undefined,
     campaign: p.campaign ? { id: p.campaign.id, name: p.campaign.name } : undefined,
@@ -72,7 +71,10 @@ export function registerPromotionTools(ctx: ToolContext) {
     "list_promotions",
     {
       title: "List promotions",
-      description: "Discount codes and automatic promotions with their value, conditions, usage and validity.",
+      description:
+        "Discount codes and automatic promotions with their value, conditions, usage limit and validity. " +
+        "Medusa only increments a promotion's used counter when a usage limit is set, so actual usage is not listed here – " +
+        "count orders per code with sales_report (discount_codes.orders) for a period.",
       inputSchema: {
         q: z.string().optional().describe("Search in codes"),
         code: z.string().optional().describe("Exact code"),

@@ -24,14 +24,14 @@ Je v [MCP Registry](https://registry.modelcontextprotocol.io) jako `io.github.tr
 | Tool | Co dělá |
 |---|---|
 | `get_store_info` | regiony a měny, prodejní kanály, sklady, způsoby dopravy a profily, důvody vratek a refundací |
-| `list_orders` / `get_order` | objednávky podle fulltextu, data, zákazníka nebo stavu; detail podle ID nebo čísla (`1042`) s platbami, refundacemi, slevovými kódy a vratkami |
+| `list_orders` / `get_order` | objednávky podle fulltextu, data, zákazníka, stavu nebo slevového kódu; detail podle ID nebo čísla (`1042`) s platbami, refundacemi, slevovými kódy (částka za kód) a vratkami |
 | `list_customers` / `get_customer` | zákazníci (i podle skupiny nebo e-mailu), historie, útrata |
 | `list_customer_groups` | zákaznické skupiny |
 | `list_products` / `get_product` | produkty podle stavu, kolekce, kategorie nebo tagu; varianty, možnosti, ceny, obrázky, skladové položky (podle ID nebo handle) |
 | `list_catalog` | kategorie (strom), kolekce, tagy, typy produktů |
 | `list_inventory` | stav skladu po skladech, `low_stock_threshold` pro dochází |
-| `list_promotions` / `list_price_lists` | slevové kódy s podmínkami, využitím a platností; akční a skupinové ceníky |
-| `sales_report` | obrat, čistý obrat po refundacích, průměrná objednávka, kusy, zákazníci – **ve srovnání s minulým obdobím nebo rokem**, řada den/týden/měsíc, top produkty a varianty, země, slevové kódy, prodejní kanály · *interaktivní dashboard* |
+| `list_promotions` / `list_price_lists` | slevové kódy s podmínkami, limitem použití a platností; akční a skupinové ceníky. Skutečné využití kódu se počítá z objednávek v `sales_report` |
+| `sales_report` | obrat, čistý obrat po refundacích, průměrná objednávka, kusy, zákazníci – **ve srovnání s minulým obdobím nebo rokem**, řada den/týden/měsíc (také podle slevového kódu), top produkty a varianty, země, slevové kódy s obratem, čistým obratem, prodanými kusy a produkty, prodejní kanály · *interaktivní dashboard* |
 | `customer_report` | noví a vracející se zákazníci, míra opakovaných nákupů, top zákazníci, zákazníci, kteří přestali nakupovat |
 | `inventory_forecast` | rychlost prodeje vs. sklad: na kolik dní vystačí, vyprodáno / objednat hned / objednat brzy, kolik objednat, ležáky · *interaktivní plán naskladnění* |
 
